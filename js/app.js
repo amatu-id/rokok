@@ -12,12 +12,12 @@ function setTheme(t) { document.body.classList.toggle('th-default', t === 'defau
 function loginView() {
   document.body.className = 'login';
   setTheme(lsGet('theme', 'kite3'));
-  $('#app').innerHTML = `<div class="login-box"><fieldset><legend>Amatu</legend><h3>${esc(APPNAME())}</h3><b>copyleft &copy; 2026</b><br>by <b>amatu-id.github.io/rokok</b><hr>
-    <form id="loginForm" autocomplete="on"><table class="ftab"><tr><td>login</td><td>:</td><td><input type="text" id="login" autocomplete="username" title="masukkan username untuk login (case sensitif)"></td></tr>
-    <tr><td>password</td><td>:</td><td><input type="password" id="passwd" autocomplete="current-password" title="masukkan password (case sensitif)"></td></tr>
-    <tr><td>theme</td><td>:</td><td><select id="theme"><option value="default">default</option><option value="kite3">kite3</option></select></td></tr></table>
-    <div class="reg" hidden><hr><table class="ftab"><tr><td>nama</td><td>:</td><td><input type="text" id="rnama" class="up"></td></tr><tr><td>kode daftar</td><td>:</td><td><input type="text" id="rref" autocomplete="off"></td></tr></table><p class="hint">Akun pertama otomatis level ROOT. Kode daftar awal: tanyakan admin.</p></div>
-    <p class="msg"></p></form></fieldset><div class="kfoot"><a href="#" class="tg-reg">buat akun</a> <input type="button" class="kbtn" id="submit_login" value="login"></div></div>`;
+  $('#app').innerHTML = `<div class="login-box"><fieldset><div class="lg-mark">${esc(APPNAME().charAt(0) || 'R')}</div><h3>${esc(APPNAME())}</h3><p class="lg-sub">Masuk untuk melanjutkan</p>
+    <form id="loginForm" autocomplete="on"><label class="fld"><span>Login</span><input type="text" id="login" autocomplete="username" title="masukkan username untuk login (case sensitif)"></label>
+    <label class="fld"><span>Password</span><input type="password" id="passwd" autocomplete="current-password" title="masukkan password (case sensitif)"></label>
+    <label class="fld"><span>Tema</span><select id="theme"><option value="kite3">Biru</option><option value="default">Hijau</option></select></label>
+    <div class="reg" hidden><label class="fld"><span>Nama</span><input type="text" id="rnama" class="up"></label><label class="fld"><span>Kode daftar</span><input type="text" id="rref" autocomplete="off"></label><p class="hint">Akun pertama otomatis level ROOT. Kode daftar awal: tanyakan admin.</p></div>
+    <p class="msg"></p></form></fieldset><div class="kfoot"><a href="#" class="tg-reg">buat akun</a> <input type="button" class="kbtn" id="submit_login" value="login"></div><p class="lg-foot">amatu-id.github.io/rokok &middot; &copy; 2026</p></div>`;
   $('#theme').value = lsGet('theme', 'kite3');
   $('#theme').onchange = e => setTheme(e.target.value);
   let reg = false;
