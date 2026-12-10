@@ -12,7 +12,7 @@ function showReport(r, bentuk) {
   const headers = r.head.map(h => h[0]);
   if (bentuk === 'E') return exportXLS(r.title, headers, r.rows.map(x => x.c.map((v, i) => r.head[i] && r.head[i][1] && typeof v === 'number' ? r2(v) : v)));
   if (r.html) { // laporan resmi (kertas)
-    const w = popup(r.title, `<div class="rep-bar"><input type="button" class="kbtn rp-print" value="cetak / simpan PDF"> <input type="button" class="kbtn rp-xls" value="ekspor excel"></div><div class="rep-wrap rep-paper">${r.html}</div>`, { w: Math.min(innerWidth - 40, 1180) });
+    const w = popup(r.title, `<div class="rep-bar"><input type="button" class="kbtn rp-print" value="cetak / simpan PDF"> <input type="button" class="kbtn rp-xls" value="ekspor excel"></div><div class="rep-wrap rep-paper">${r.html}</div>`, { w: Math.min(innerWidth - 40, r.landscape ? 1180 : 880) });
     $('.rp-print', w).onclick = () => printHTML(r.file || r.title, r.html, { bare: 1, landscape: r.landscape, foot: r.foot });
     $('.rp-xls', w).onclick = () => showReport({ ...r, html: '' }, 'E');
     return;
@@ -227,7 +227,7 @@ const REP = {
       return { title: 'Mutasi Buku Besar', sub: rangeTxt(f) + ' (saldo = debet - kredit)', head, rows };
     } },
   neraca: { defaults: () => ({ to: today(), nol: 'N' }), fields: () => [{ n: 'pt', l: 'Perusahaan', w: 140, ro: () => P().nama || '' }, RF.to('per tanggal'), { n: 'nol', l: 'Akun saldo nol', t: 'sel', o: [['N', '- Sembunyikan -'], ['Y', '- Tampilkan -']] }, RF.bentuk()], run: f => coaStatement(f, 'B') },
-  lr: { fields: () => [{ n: 'pt', l: 'Perusahaan', w: 140, ro: () => P().nama || '' }, RF.from('dati tanggal'), RF.to(), RF.bentuk()], run: f => coaStatement(f, 'P') },
+  lr: { defaults: () => ({ from: today().slice(0, 4) + '-01-01', to: today(), nol: 'N' }), fields: () => [{ n: 'pt', l: 'Perusahaan', w: 140, ro: () => P().nama || '' }, RF.from('dari tanggal'), RF.to(), { n: 'nol', l: 'Akun saldo nol', t: 'sel', o: [['N', '- Sembunyikan -'], ['Y', '- Tampilkan -']] }, RF.bentuk()], run: f => coaStatement(f, 'P') },
 };
 const prevDay = d => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() - 1); return x.toISOString().slice(0, 10); };
 
@@ -310,17 +310,17 @@ function coaStatement(f, mode) {
   let sub = mode === 'B' ? 'per tanggal ' + to : 'dari ' + from + ' sampai ' + to;
   if (mode === 'B') { const a = sumPrefix('1'), lm = sumPrefix('2') + sumPrefix('3'); sub += Math.abs(a - lm) > 1 ? ' | TIDAK SEIMBANG: aktiva ' + fmt(a) + ' vs pasiva ' + fmt(lm) : ' | seimbang'; }
   const r = { title: mode === 'B' ? 'Neraca' : 'Laba Rugi', sub, head, rows };
-  if (mode === 'B') {
+  {
     const items = [];
     for (const c of rowsC) {
       const t = c.detail === 'Y' ? 'y' : c.detail === 'S' ? 's' : !c.detail ? 'h' : '';
       if (!t) continue;
       const v = t === 'y' ? vals.get(c.kode) : t === 's' ? evalS(c) : 0;
       if (t === 'y' && Math.abs(v) < 0.5 && f.nol !== 'Y') continue;
-      items.push({ kode: c.kode, nama: c.nama, t, v, d: c.kode.split('.').length });
+      items.push({ kode: c.kode, nama: c.nama, t, v, d: c.kode.split('.').length, rm: String(c.rumus || '').trim() });
     }
-    const a = sumPrefix('1'), lm = sumPrefix('2') + sumPrefix('3');
-    Object.assign(r, neracaResmi(items, to, sumPrefix, a - lm), { landscape: 1 });
+    if (mode === 'B') { const a = sumPrefix('1'), lm = sumPrefix('2') + sumPrefix('3'); Object.assign(r, neracaResmi(items, to, sumPrefix, a - lm), { landscape: 1 }); }
+    else Object.assign(r, labaRugiResmi(items, from, to));
   }
   return r;
 }
@@ -341,7 +341,7 @@ const NR_CSS = `<style>
 .nr .n{text-align:right;white-space:nowrap;width:19%}.nr .i1{padding-left:14px}.nr .i2{padding-left:28px}
 .nr tr.h1 td{font-weight:bold;font-size:11pt;padding-top:8px;letter-spacing:.3px}.nr tr.h1:first-child td{padding-top:0}.nr tr.h2 td{font-weight:bold;padding-top:5px}
 .nr tr.st td{font-weight:bold}.nr tr.st td.r1{border-top:1px solid #000}.nr tr.gi td{font-weight:bold}.nr tr.gi td.n2{border-top:1px solid #000}
-.nr tr.sp td{height:6px;padding:0}
+.nr tr.sp td{height:6px;padding:0}.nr.lr table.sd>tbody>tr>td.sx{width:auto;padding:8px 14px 10px}.nr.lr .n{width:17%}.nr.lr tr.h1.f td{padding-top:0}.nr.lr tr.gi td{padding-top:2px}
 .nr table.sd>tbody>tr.ft>td.sx{padding-top:4px;padding-bottom:6px}.nr tr.gt td{font-weight:bold;font-size:10.5pt;padding-top:3px}.nr tr.gt td.n2{border-top:1px solid #000;border-bottom:3px double #000}
 .nr .warn{margin-top:8px;color:#b00;font-weight:bold;font-size:9.5pt}
 .nr .ttd{margin-top:26px;page-break-inside:avoid;break-inside:avoid}.nr .ttd .tp{text-align:right;margin:0 2% 6px 0}
@@ -373,17 +373,56 @@ function neracaResmi(items, to, sumPrefix, selisih) {
   };
   const side = arr => `<table>${arr.map(row).join('')}</table>`;
   const tot = x => x ? `<table><tr class="gt"><td>${esc(x.nama)}</td><td class="n"></td><td class="n n2">${fmtAk(x.v)}</td></tr></table>` : '';
-  const sg = (lbl, n, j) => `<td><div>${lbl},</div><div class="sg"></div><div class="nm">${esc(p[n] || '') || '&nbsp;'}</div><div class="jb">${esc(p[j] || '') || '&nbsp;'}</div></td>`;
-  const now = new Date(), jam = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
-  const cat = ['Dicetak ' + tglID(today()) + ' ' + jam + (S.user ? ' oleh ' + S.user.login : ''), 'Laporan ini dihasilkan oleh sistem dan sah setelah ditandatangani'];
+  const cat = resmiFoot();
   const nrow = arr => arr.reduce((t, x) => t + (x.t === 's' ? 2 : 1), 0);
   const html = `${NR_CSS}<div class="nr${Math.max(nrow(left), nrow(right)) > 24 ? ' cp' : ''}">
-  <div class="kop"><div><div class="pt">${esc(p.nama || '')}</div><div class="al">${esc([p.alamat, p.kota].filter(Boolean).join(', '))}${p.telp ? ' &middot; Telp. ' + esc(p.telp) : ''}</div></div><div class="np">${p.npwp ? 'NPWP: ' + esc(p.npwp) : ''}</div></div>
+  ${resmiKop()}
   <div class="jdl"><b>LAPORAN POSISI KEUANGAN (NERACA)</b><span>Per ${esc(tglID(to))}</span><i>(Dinyatakan dalam Rupiah)</i></div>
   <table class="sd"><tr><td class="sx">${side(left)}</td><td class="sx">${side(right)}</td></tr><tr class="ft"><td class="sx">${tot(gl)}</td><td class="sx">${tot(gr)}</td></tr></table>
   ${Math.abs(selisih) > 1 ? `<div class="warn">Catatan: neraca belum seimbang, selisih Rp ${fmt(Math.abs(selisih))}. Periksa jurnal sebelum laporan ditandatangani.</div>` : ''}
-  <div class="ttd"><div class="tp">${esc(p.kota ? titleCase(p.kota) + ', ' : '')}${esc(tglID(today()))}</div><table><tr>${sg('Dibuat oleh', 'ttd1_nama', 'ttd1_jab')}${sg('Diperiksa oleh', 'ttd2_nama', 'ttd2_jab')}${sg('Disetujui oleh', 'ttd3_nama', 'ttd3_jab')}</tr></table></div>
-  <div class="cat"><span>${esc(cat[0])}</span><span>${esc(cat[1])}</span></div>
+  ${resmiTtd(cat)}
 </div>`;
   return { html, file: 'Neraca ' + (p.nama || '') + ' per ' + to, foot: cat };
+}
+
+/* bagian bersama laporan resmi */
+function resmiKop() {
+  const p = P();
+  return `<div class="kop"><div><div class="pt">${esc(p.nama || '')}</div><div class="al">${esc([p.alamat, p.kota].filter(Boolean).join(', '))}${p.telp ? ' &middot; Telp. ' + esc(p.telp) : ''}</div></div><div class="np">${p.npwp ? 'NPWP: ' + esc(p.npwp) : ''}</div></div>`;
+}
+function resmiFoot() {
+  const now = new Date(), jam = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  return ['Dicetak ' + tglID(today()) + ' ' + jam + (S.user ? ' oleh ' + S.user.login : ''), 'Laporan ini dihasilkan oleh sistem dan sah setelah ditandatangani'];
+}
+function resmiTtd(cat) {
+  const p = P(), sg = (lbl, n, j) => `<td><div>${lbl},</div><div class="sg"></div><div class="nm">${esc(p[n] || '') || '&nbsp;'}</div><div class="jb">${esc(p[j] || '') || '&nbsp;'}</div></td>`;
+  return `<div class="ttd"><div class="tp">${esc(p.kota ? titleCase(p.kota) + ', ' : '')}${esc(tglID(today()))}</div><table><tr>${sg('Dibuat oleh', 'ttd1_nama', 'ttd1_jab')}${sg('Diperiksa oleh', 'ttd2_nama', 'ttd2_jab')}${sg('Disetujui oleh', 'ttd3_nama', 'ttd3_jab')}</tr></table></div>
+  <div class="cat"><span>${esc(cat[0])}</span><span>${esc(cat[1])}</span></div>`;
+}
+
+/* ===== Laba Rugi resmi: satu kolom, periode, laba kotor/bersih bergaris ===== */
+function labaRugiResmi(items, from, to) {
+  const g1 = x => x.kode.split('.')[0];
+  let arr = items.filter(x => { // buang kelompok tanpa akun tampil (baris rumus tetap)
+    if (x.t === 'y' || (x.t === 's' && x.rm)) return true;
+    return items.some(y => y.t === 'y' && g1(y) === g1(x));
+  });
+  let gi = -1; arr.forEach((x, i) => { if (x.t === 's' && x.rm) gi = i; });
+  const grand = gi >= 0 ? arr.splice(gi, 1)[0] : null;
+  const nm = x => x.v < -0.5 && /^LABA\b/i.test(x.nama) ? x.nama.replace(/^LABA/i, 'RUGI') : x.nama;
+  const rows = arr.map((x, i) => {
+    if (x.t === 'h') return `<tr class="${i ? 'h1' : 'h1 f'}"><td colspan="3">${esc(x.nama)}</td></tr>`;
+    if (x.t === 'y') return `<tr><td class="i2">${esc(x.nama)}</td><td class="n">${fmtAk(x.v)}</td><td class="n"></td></tr>`;
+    if (x.rm) return `<tr class="gi"><td>${esc(nm(x))}</td><td class="n"></td><td class="n n2">${fmtAk(x.v)}</td></tr><tr class="sp"><td colspan="3"></td></tr>`;
+    return `<tr class="st"><td class="i1">${esc(x.nama)}</td><td class="n r1"></td><td class="n">${fmtAk(x.v)}</td></tr><tr class="sp"><td colspan="3"></td></tr>`;
+  }).join('');
+  const cat = resmiFoot();
+  const per = from.slice(0, 4) === to.slice(0, 4) && from.slice(5) === '01-01' && to.slice(5) === '12-31' ? 'Untuk Tahun yang Berakhir pada ' + tglID(to) : 'Untuk Periode ' + tglID(from) + ' s.d. ' + tglID(to);
+  const html = `${NR_CSS}<div class="nr lr${arr.length > 40 ? ' cp' : ''}">
+  ${resmiKop()}
+  <div class="jdl"><b>LAPORAN LABA RUGI</b><span>${esc(per)}</span><i>(Dinyatakan dalam Rupiah)</i></div>
+  <table class="sd"><tr><td class="sx"><table>${rows}${grand ? `<tr class="gt"><td>${esc(nm(grand))}</td><td class="n"></td><td class="n n2">${fmtAk(grand.v)}</td></tr>` : ''}</table></td></tr></table>
+  ${resmiTtd(cat)}
+</div>`;
+  return { html, file: 'Laba Rugi ' + (P().nama || '') + ' ' + from + ' sd ' + to, foot: cat };
 }
