@@ -209,7 +209,7 @@ const REP = {
       let accts = D.all('coa').map(d => d.data).filter(c => c.detail === 'Y').sort((a, b) => cmp(a.kode, b.kode));
       if (f.tipef === 'K' && f.glkode) accts = accts.filter(c => c.kode.startsWith(f.glkode + '.') || c.kode === f.glkode);
       if (f.tipef === 'C') accts = accts.filter(c => (!f.gl_from || cmp(c.kode, f.gl_from) >= 0) && (!f.gl_to || cmp(c.kode, f.gl_to) <= 0));
-      const awal = glSum('', f.from ? prevDay(f.from) : '0000-00-00'), mut = glSum(f.from, f.to);
+      const awal = bbAwal(f.from), mut = glSum(f.from, f.to);
       if (f.tipe === 'K') {
         const head = [['Tanggal'], ['No Bukti'], ['Keterangan'], ['Ref'], ['Debet', 1], ['Kredit', 1], ['Saldo', 1]], rows = [];
         for (const c of accts) {
@@ -226,10 +226,32 @@ const REP = {
       rows.push(totalRow(rows, [2, 3, 4, 5], head.length));
       return { title: 'Mutasi Buku Besar', sub: rangeTxt(f) + ' (saldo = debet - kredit)', head, rows };
     } },
+  hppcalc: { defaults: () => ({ from: today().slice(0, 4) + '-01-01', to: today() }), fields: () => [{ n: 'pt', l: 'Perusahaan', w: 140, ro: () => P().nama || '' }, RF.from('dari tanggal'), RF.to(), RF.bentuk()],
+    note: 'HPP dihitung dari akun persediaan: persediaan awal + pembelian bersih + biaya produksi ± penyesuaian - persediaan akhir. HPP per barang memakai harga rata-rata bergerak; barang yang keluar sebelum ada stok memakai harga beli pertamanya.',
+    run: f => hppReport(f) },
   neraca: { defaults: () => ({ to: today(), nol: 'N' }), fields: () => [{ n: 'pt', l: 'Perusahaan', w: 140, ro: () => P().nama || '' }, RF.to('per tanggal'), { n: 'nol', l: 'Akun saldo nol', t: 'sel', o: [['N', '- Sembunyikan -'], ['Y', '- Tampilkan -']] }, RF.bentuk()], run: f => coaStatement(f, 'B') },
-  lr: { defaults: () => ({ from: today().slice(0, 4) + '-01-01', to: today(), nol: 'N' }), fields: () => [{ n: 'pt', l: 'Perusahaan', w: 140, ro: () => P().nama || '' }, RF.from('dari tanggal'), RF.to(), { n: 'nol', l: 'Akun saldo nol', t: 'sel', o: [['N', '- Sembunyikan -'], ['Y', '- Tampilkan -']] }, RF.bentuk()], run: f => coaStatement(f, 'P') },
+  lr: { defaults: () => ({ from: today().slice(0, 4) + '-01-01', to: today(), nol: 'N', banding: 'Y' }), fields: () => [{ n: 'pt', l: 'Perusahaan', w: 140, ro: () => P().nama || '' }, RF.from('dari tanggal'), RF.to(), { n: 'nol', l: 'Akun saldo nol', t: 'sel', o: [['N', '- Sembunyikan -'], ['Y', '- Tampilkan -']] }, { n: 'banding', l: 'Pembanding tahun lalu', t: 'sel', o: [['Y', '- Tampilkan bila ada -'], ['N', '- Tidak -']] }, RF.bentuk()], run: f => coaStatement(f, 'P') },
 };
-const prevDay = d => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() - 1); return x.toISOString().slice(0, 10); };
+/* saldo awal buku besar per tanggal `from`: akun laba rugi mulai nol tiap 1 Januari,
+   laba/rugi tahun-tahun sebelumnya pindah ke akun Laba Ditahan (tipe 1) supaya sambung dengan Neraca */
+function bbAwal(from) {
+  if (!from) return new Map();
+  const all = glSum('', prevDay(from)), y0 = from.slice(0, 4) + '-01-01';
+  const fy = from > y0 ? glSum(y0, prevDay(from)) : new Map();
+  const tipe = k => (D.byKode('coa', k) || { data: {} }).data.tipe;
+  let prior = 0; const out = new Map();
+  for (const [k, a] of all) {
+    if (tipe(k) === 'P') { const b = fy.get(k) || { d: 0, k: 0 }; prior += (a.d - a.k) - (b.d - b.k); out.set(k, { d: b.d, k: b.k }); }
+    else out.set(k, { d: a.d, k: a.k });
+  }
+  if (Math.abs(prior) > 0.001) {
+    const lbt = gl('gl_lbt') || (D.all('coa').map(d => d.data).find(c => c.tipe === '1') || {}).kode;
+    const a = out.get(lbt) || out.set(lbt, { d: 0, k: 0 }).get(lbt);
+    if (prior > 0) a.d += prior; else a.k -= prior;
+  }
+  return out;
+}
+const prevDay = d => addDays(d, -1); // dulu lewat toISOString lokal → di WIB mundur 2 hari (saldo awal & laba ditahan bolong)
 
 function subjBal(f, tipe, kind, title, lbl) {
   const m = new Map();
@@ -250,8 +272,7 @@ function arap(f, t) {
     if (f.to && a.tgl > f.to) continue;
     const bayar = sum((a.pay || []).filter(p => !f.to || p.tgl <= f.to), p => p.jml), sisa = r2(a.total - bayar);
     if (sisa <= 0.5) continue;
-    const jt = new Date(a.tgl + 'T00:00:00'); jt.setDate(jt.getDate() + num(a.top));
-    rs.push([a.no, a.tgl, a.ket, t === 'AR' ? D.nama('kary', a.sales) : a.ext || '', a.subj, a.nama, jt.toISOString().slice(0, 10), a.qty, a.dpp, a.ppn, a.total, bayar, sisa]);
+    rs.push([a.no, a.tgl, a.ket, t === 'AR' ? D.nama('kary', a.sales) : a.ext || '', a.subj, a.nama, addDays(a.tgl, a.top), a.qty, a.dpp, a.ppn, a.total, bayar, sisa]);
   }
   rs.sort((a, b) => a[1].localeCompare(b[1]));
   const SI = [7, 8, 9, 10, 11, 12];
@@ -275,53 +296,93 @@ function coaStatement(f, mode) {
   const cmp = (a, b) => a.localeCompare(b, 'id', { numeric: true });
   const coa = D.all('coa').map(d => d.data).filter(c => c.aktif !== 'N').sort((a, b) => cmp(a.kode, b.kode));
   const to = f.to || today(), from = mode === 'P' ? (f.from || to.slice(0, 4) + '-01-01') : '';
-  const bal = glSum(from, to);
-  const yStart = to.slice(0, 4) + '-01-01', mStart = to.slice(0, 8) + '01';
-  const plOf = (a, b) => { let v = 0; for (const j of ledger().jr) { if ((a && j.tgl < a) || (b && j.tgl > b)) continue; const c = D.byKode('coa', j.gl); if (c && c.data.tipe === 'P') v += j.k - j.d; } return v; };
+  const isP = k => (D.byKode('coa', k) || { data: {} }).data.tipe === 'P';
+  const plOf = (a, b) => { let v = 0; for (const j of ledger().jr) { if ((a && j.tgl < a) || (b && j.tgl > b)) continue; if (isP(j.gl)) v += j.k - j.d; } return v; };
   const has3 = coa.some(c => c.tipe === '3');
   const credNat = k => !/^(1|5|6)/.test(k);
-  const val = c => {
-    const b = bal.get(c.kode) || { d: 0, k: 0 };
-    let v = credNat(c.kode) ? b.k - b.d : b.d - b.k;
-    if (mode === 'B') {
-      if (c.tipe === '1') v += plOf('', prevDay(yStart));
-      if (c.tipe === '2') v = plOf(yStart, has3 ? prevDay(mStart) : to);
-      if (c.tipe === '3') v = plOf(mStart, to);
-    }
-    return v;
-  };
   const types = mode === 'B' ? ['B', '1', '2', '3'] : ['P'];
   const rowsC = coa.filter(c => types.includes(c.tipe) || (c.detail !== 'Y' && c.tipe === (mode === 'B' ? 'B' : 'P')));
-  const vals = new Map(rowsC.filter(c => c.detail === 'Y').map(c => [c.kode, val(c)]));
-  const sumPrefix = p => { let t = 0; for (const [k, v] of vals) if (k === p || k.startsWith(p + '.')) t += v; return t; };
-  const evalS = c => {
-    const rm = String(c.rumus || '').replace(/\s+/g, '');
-    if (rm) { let t = 0; for (const m of rm.matchAll(/([+-]?)([\d.]+)/g)) t += (m[1] === '-' ? -1 : 1) * sumPrefix(m[2]); return t; }
-    return sumPrefix(c.kode.split('.').slice(0, -1).join('.'));
+  const calc = (from, to) => {
+    const bal = glSum(from, to), yStart = to.slice(0, 4) + '-01-01', mStart = to.slice(0, 8) + '01';
+    const val = c => {
+      const b = bal.get(c.kode) || { d: 0, k: 0 };
+      let v = credNat(c.kode) ? b.k - b.d : b.d - b.k;
+      if (mode === 'B') {
+        if (c.tipe === '1') v += plOf('', prevDay(yStart));
+        if (c.tipe === '2') v = plOf(yStart, has3 ? prevDay(mStart) : to);
+        if (c.tipe === '3') v = plOf(mStart, to);
+      }
+      return v;
+    };
+    const vals = new Map(rowsC.filter(c => c.detail === 'Y').map(c => [c.kode, val(c)]));
+    const sumPrefix = p => { let t = 0; for (const [k, v] of vals) if (k === p || k.startsWith(p + '.')) t += v; return t; };
+    const evalS = c => {
+      const rm = String(c.rumus || '').replace(/\s+/g, '');
+      if (rm) { let t = 0; for (const m of rm.matchAll(/([+-]?)([\d.]+)/g)) t += (m[1] === '-' ? -1 : 1) * sumPrefix(m[2]); return t; }
+      return sumPrefix(c.kode.split('.').slice(0, -1).join('.'));
+    };
+    return { vals, sumPrefix, evalS };
   };
-  const head = [['Kode'], ['Keterangan'], ['Nilai', 1]], rows = [];
+  const A = calc(from, to);
+  // pembanding: tahun sebelumnya penuh (mis. biaya Des 2025 tetap terlihat di Laba Rugi 2026)
+  let B = null, pf = '', pt = '';
+  if (mode === 'P') { const py = +from.slice(0, 4) - 1; pf = py + '-01-01'; pt = py + '-12-31'; if (f.banding !== 'N' && ledger().jr.some(j => j.tgl >= pf && j.tgl <= pt && isP(j.gl))) B = calc(pf, pt); }
+  const V = (X, c) => c.detail === 'Y' ? X.vals.get(c.kode) : X.evalS(c);
+  const nz = c => Math.abs(A.vals.get(c.kode)) >= 0.5 || (B && Math.abs(B.vals.get(c.kode)) >= 0.5);
+  const head = [['Kode'], ['Keterangan'], [B ? colLbl(from, to) : 'Nilai', 1], ...(B ? [['Tahun ' + pf.slice(0, 4), 1]] : [])], rows = [];
+  const vv = c => B ? [V(A, c), V(B, c)] : [V(A, c)];
   for (const c of rowsC) {
-    if (c.detail === 'Y') { const v = vals.get(c.kode); if (Math.abs(v) < 0.5 && f.nol !== 'Y') continue; rows.push({ c: [c.kode, '   ' + c.nama, v] }); }
-    else if (c.detail === 'S') rows.push({ c: ['', c.nama, evalS(c)], cls: 'sub' });
-    else if (c.detail === 'G') rows.push({ c: ['', '', '------------------'], cls: 'line' });
-    else if (c.detail === 'B') rows.push({ c: ['', '', ''], cls: 'blank' });
-    else rows.push({ c: [c.kode, c.nama, ''], cls: 'grp' });
+    if (c.detail === 'Y') { if (!nz(c) && f.nol !== 'Y') continue; rows.push({ c: [c.kode, '   ' + c.nama, ...vv(c)] }); }
+    else if (c.detail === 'S') rows.push({ c: ['', c.nama, ...vv(c)], cls: 'sub' });
+    else if (c.detail === 'G') rows.push({ c: ['', '', '------------------', ...(B ? ['------------------'] : [])], cls: 'line' });
+    else if (c.detail === 'B') rows.push({ c: ['', '', '', ...(B ? [''] : [])], cls: 'blank' });
+    else rows.push({ c: [c.kode, c.nama, '', ...(B ? [''] : [])], cls: 'grp' });
   }
-  let sub = mode === 'B' ? 'per tanggal ' + to : 'dari ' + from + ' sampai ' + to;
-  if (mode === 'B') { const a = sumPrefix('1'), lm = sumPrefix('2') + sumPrefix('3'); sub += Math.abs(a - lm) > 1 ? ' | TIDAK SEIMBANG: aktiva ' + fmt(a) + ' vs pasiva ' + fmt(lm) : ' | seimbang'; }
+  let sub = mode === 'B' ? 'per tanggal ' + to : 'dari ' + from + ' sampai ' + to + (B ? ' | pembanding tahun ' + pf.slice(0, 4) : '');
+  if (mode === 'B') { const a = A.sumPrefix('1'), lm = A.sumPrefix('2') + A.sumPrefix('3'); sub += Math.abs(a - lm) > 1 ? ' | TIDAK SEIMBANG: aktiva ' + fmt(a) + ' vs pasiva ' + fmt(lm) : ' | seimbang'; }
   const r = { title: mode === 'B' ? 'Neraca' : 'Laba Rugi', sub, head, rows };
-  {
-    const items = [];
-    for (const c of rowsC) {
-      const t = c.detail === 'Y' ? 'y' : c.detail === 'S' ? 's' : !c.detail ? 'h' : '';
-      if (!t) continue;
-      const v = t === 'y' ? vals.get(c.kode) : t === 's' ? evalS(c) : 0;
-      if (t === 'y' && Math.abs(v) < 0.5 && f.nol !== 'Y') continue;
-      items.push({ kode: c.kode, nama: c.nama, t, v, d: c.kode.split('.').length, rm: String(c.rumus || '').trim() });
-    }
-    if (mode === 'B') { const a = sumPrefix('1'), lm = sumPrefix('2') + sumPrefix('3'); Object.assign(r, neracaResmi(items, to, sumPrefix, a - lm), { landscape: 1 }); }
-    else Object.assign(r, labaRugiResmi(items, from, to));
+  const items = [];
+  for (const c of rowsC) {
+    const t = c.detail === 'Y' ? 'y' : c.detail === 'S' ? 's' : !c.detail ? 'h' : '';
+    if (!t) continue;
+    if (t === 'y' && !nz(c) && f.nol !== 'Y') continue;
+    const v = t === 'h' ? 0 : V(A, c);
+    items.push({ kode: c.kode, nama: c.nama, t, v, v2: B && t !== 'h' ? V(B, c) : 0, d: c.kode.split('.').length, rm: String(c.rumus || '').trim() });
   }
+  if (mode === 'B') { const a = A.sumPrefix('1'), lm = A.sumPrefix('2') + A.sumPrefix('3'); Object.assign(r, neracaResmi(items, to, A.sumPrefix, a - lm), { landscape: 1 }); }
+  else {
+    // rincian HPP (persediaan awal + pembelian - persediaan akhir) dan saldo laba yang sambung ke Neraca
+    const H = [hppCalc(from, to), B ? hppCalc(pf, pt) : null];
+    const cogsV = X => { let t = 0; for (const [k, v] of X.vals) if (H[0].cogs.has(k) && k.split('.')[0] === '5') t += v; return t; };
+    H[0].koreksi = cogsV(A) - H[0].barang; if (B) H[1].koreksi = cogsV(B) - H[1].barang;
+    const lbAwal = d => { let v = plOf('', prevDay(d)); for (const j of ledger().jr) { if (j.tgl >= d) continue; const t = (D.byKode('coa', j.gl) || { data: {} }).data.tipe; if (t === '1' || t === '2' || t === '3') v += j.k - j.d; } return v; };
+    const gRow = rowsC.filter(c => c.detail === 'S' && String(c.rumus || '').trim()).pop();
+    const grandA = gRow ? A.evalS(gRow) : 0, grandB = B && gRow ? B.evalS(gRow) : 0;
+    const SL = [{ awal: lbAwal(from), laba: grandA }, B ? { awal: lbAwal(pf), laba: grandB } : null];
+    rows.push({ c: ['', '', '', ...(B ? [''] : [])], cls: 'blank' });
+    rows.push({ c: ['', 'Saldo laba (rugi) ditahan awal periode', SL[0].awal, ...(B ? [SL[1].awal] : [])] });
+    rows.push({ c: ['', 'Laba (rugi) bersih periode ini', SL[0].laba, ...(B ? [SL[1].laba] : [])] });
+    rows.push({ c: ['', 'SALDO LABA (RUGI) AKHIR - sesuai Neraca', SL[0].awal + SL[0].laba, ...(B ? [SL[1].awal + SL[1].laba] : [])], cls: 'tot' });
+    Object.assign(r, labaRugiResmi(items, from, to, { B: !!B, lbl: B ? [colLbl(from, to), 'Tahun ' + pf.slice(0, 4)] : null, H, SL }));
+  }
+  return r;
+}
+const BLN_S = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const tglS = d => { const [y, m, dd] = String(d).split('-'); return +dd + ' ' + BLN_S[+m - 1] + ' ' + y; };
+const colLbl = (from, to) => from.slice(5) === '01-01' && to.slice(5) === '12-31' && from.slice(0, 4) === to.slice(0, 4) ? 'Tahun ' + to.slice(0, 4) : tglS(from).replace(' ' + from.slice(0, 4), from.slice(0, 4) === to.slice(0, 4) ? '' : ' ' + from.slice(0, 4)) + ' - ' + tglS(to);
+/* perhitungan HPP model periodik dari akun persediaan: awal + pembelian + biaya produksi ± penyesuaian - akhir */
+function hppCalc(from, to) {
+  const grp = D.all('grup').map(g => g.data);
+  const inv = new Set([gl('gl_inv'), gl('gl_wip'), ...grp.map(g => g.inv_gl)].filter(Boolean));
+  const cogs = new Set([gl('gl_hpp'), ...grp.map(g => g.cogs_gl)].filter(Boolean));
+  const r = { awal: 0, beli: 0, prod: 0, adj: 0, lain: 0, akhir: 0, inv, cogs, koreksi: 0 };
+  for (const j of ledger().jr) {
+    if (!inv.has(j.gl) || j.tgl > to) continue;
+    const v = j.d - j.k; r.akhir += v;
+    if (from && j.tgl < from) { r.awal += v; continue; }
+    if (j.kind === 'pi') r.beli += v; else if (j.kind === 'pc') r.prod += v; else if (j.kind === 'adj') r.adj += v; else if (j.kind !== 'si') r.lain += v;
+  }
+  r.tersedia = r.awal + r.beli + r.prod + r.adj + r.lain; r.barang = r.tersedia - r.akhir;
   return r;
 }
 
@@ -344,6 +405,8 @@ const NR_CSS = `<style>
 .nr tr.sp td{height:6px;padding:0}.nr.lr table.sd>tbody>tr>td.sx{width:auto;padding:8px 14px 10px}.nr.lr .n{width:17%}.nr.lr tr.h1.f td{padding-top:0}.nr.lr tr.gi td{padding-top:2px}
 .nr table.sd>tbody>tr.ft>td.sx{padding-top:4px;padding-bottom:6px}.nr tr.gt td{font-weight:bold;font-size:10.5pt;padding-top:3px}.nr tr.gt td.n2{border-top:1px solid #000;border-bottom:3px double #000}
 .nr .warn{margin-top:8px;color:#b00;font-weight:bold;font-size:9.5pt}
+.nr td.bt{border-top:1px solid #000}.nr tr.s1 td{font-style:italic}.nr tr.ch td{font-weight:bold;border-bottom:1px solid #000;padding-bottom:3px;font-size:9.5pt}
+.nr.cmp col.w{width:20%}.nr.cmp .n{width:20%}.nr table.sl{margin-top:10px}.nr table.sl tr.gt td{font-size:10pt}
 .nr .ttd{margin-top:26px;page-break-inside:avoid;break-inside:avoid}.nr .ttd .tp{text-align:right;margin:0 2% 6px 0}
 .nr .ttd table td{width:33.3%;text-align:center;vertical-align:top;padding:0 18px}
 .nr .ttd .sg{height:62px}.nr .ttd .nm{display:inline-block;min-width:70%;border-bottom:1px solid #000;font-weight:bold;padding:0 6px 1px}.nr .ttd .jb{font-size:9.5pt;margin-top:2px}
@@ -400,29 +463,131 @@ function resmiTtd(cat) {
   <div class="cat"><span>${esc(cat[0])}</span><span>${esc(cat[1])}</span></div>`;
 }
 
-/* ===== Laba Rugi resmi: satu kolom, periode, laba kotor/bersih bergaris ===== */
-function labaRugiResmi(items, from, to) {
-  const g1 = x => x.kode.split('.')[0];
+/* ===== Laba Rugi resmi: periode, rincian HPP, laba kotor/bersih bergaris, pembanding tahun lalu, saldo laba ===== */
+function labaRugiResmi(items, from, to, X = {}) {
+  const g1 = x => x.kode.split('.')[0], cmpr = !!X.B, H = X.H || [], nc = cmpr ? 2 : 1;
+  const hasH = h => h && [h.awal, h.beli, h.prod, h.adj, h.lain, h.akhir].some(v => Math.abs(v) >= 0.5);
+  const hppOn = hasH(H[0]) || hasH(H[1]);
   let arr = items.filter(x => { // buang kelompok tanpa akun tampil (baris rumus tetap)
     if (x.t === 'y' || (x.t === 's' && x.rm)) return true;
+    if (g1(x) === '5' && hppOn) return true;
     return items.some(y => y.t === 'y' && g1(y) === g1(x));
   });
   let gi = -1; arr.forEach((x, i) => { if (x.t === 's' && x.rm) gi = i; });
   const grand = gi >= 0 ? arr.splice(gi, 1)[0] : null;
-  const nm = x => x.v < -0.5 && /^LABA\b/i.test(x.nama) ? x.nama.replace(/^LABA/i, 'RUGI') : x.nama;
-  const rows = arr.map((x, i) => {
-    if (x.t === 'h') return `<tr class="${i ? 'h1' : 'h1 f'}"><td colspan="3">${esc(x.nama)}</td></tr>`;
-    if (x.t === 'y') return `<tr><td class="i2">${esc(x.nama)}</td><td class="n">${fmtAk(x.v)}</td><td class="n"></td></tr>`;
-    if (x.rm) return `<tr class="gi"><td>${esc(nm(x))}</td><td class="n"></td><td class="n n2">${fmtAk(x.v)}</td></tr><tr class="sp"><td colspan="3"></td></tr>`;
-    return `<tr class="st"><td class="i1">${esc(x.nama)}</td><td class="n r1"></td><td class="n">${fmtAk(x.v)}</td></tr><tr class="sp"><td colspan="3"></td></tr>`;
+  const nm = (x, v) => v < -0.5 && /^LABA\b/i.test(x.nama) ? x.nama.replace(/^LABA/i, 'RUGI') : x.nama;
+  const vs = (a, b) => cmpr ? [a, b] : [a];
+  /* baris: k = h judul | y akun | s1 subtotal di kolom rincian | st jumlah kelompok | gi laba (rumus) | gt total akhir */
+  const R = [];
+  const cogs = H[0] ? H[0].cogs : new Set();
+  let hppDone = false;
+  const hppBlock = () => {
+    const h0 = H[0] || {}, h1 = H[1] || {}, line = (nama, k, f, ind) => { const a = f(h0), b = f(h1); if (k === 'y' && Math.abs(a) < 0.5 && (!cmpr || Math.abs(b) < 0.5)) return; R.push({ k, nama, v: vs(a, b), ind }); };
+    line('Persediaan awal', 'y', h => h.awal || 0);
+    line('Pembelian bersih (DPP setelah diskon)', 'y', h => h.beli || 0);
+    line('Biaya produksi dibebankan ke barang jadi', 'y', h => h.prod || 0);
+    line('Penyesuaian / selisih stok opname', 'y', h => h.adj || 0);
+    line('Mutasi persediaan lain-lain', 'y', h => h.lain || 0);
+    line('Barang tersedia untuk dijual', 's1', h => h.tersedia || 0);
+    R.push({ k: 'y', nama: 'Dikurangi: persediaan akhir', v: vs(-(h0.akhir || 0), -(h1.akhir || 0)) });
+    line('Harga pokok barang terjual', 's1', h => h.barang || 0);
+    line('Koreksi HPP (memorial)', 'y', h => h.koreksi || 0);
+  };
+  arr.forEach(x => {
+    const v = vs(x.v, x.v2);
+    if (x.t === 'h') return R.push({ k: 'h', nama: x.nama });
+    if (x.t === 'y') {
+      if (g1(x) === '5' && hppOn) { if (!hppDone) { hppBlock(); hppDone = true; } if (cogs.has(x.kode)) return; }
+      return R.push({ k: 'y', nama: x.nama, v });
+    }
+    if (g1(x) === '5' && hppOn && !hppDone) { hppBlock(); hppDone = true; }
+    R.push({ k: x.rm ? 'gi' : 'st', nama: x.rm ? nm(x, x.v) : x.nama, v });
+  });
+  const F = v => fmtAk(v);
+  let rows;
+  if (!cmpr) rows = R.map((x, i) => {
+    if (x.k === 'h') return `<tr class="${i ? 'h1' : 'h1 f'}"><td colspan="3">${esc(x.nama)}</td></tr>`;
+    if (x.k === 'y') return `<tr><td class="i2">${esc(x.nama)}</td><td class="n">${F(x.v[0])}</td><td class="n"></td></tr>`;
+    if (x.k === 's1') return `<tr class="s1"><td class="i2">${esc(x.nama)}</td><td class="n bt">${F(x.v[0])}</td><td class="n"></td></tr>`;
+    if (x.k === 'gi') return `<tr class="gi"><td>${esc(x.nama)}</td><td class="n"></td><td class="n n2">${F(x.v[0])}</td></tr><tr class="sp"><td colspan="3"></td></tr>`;
+    return `<tr class="st"><td class="i1">${esc(x.nama)}</td><td class="n r1"></td><td class="n">${F(x.v[0])}</td></tr><tr class="sp"><td colspan="3"></td></tr>`;
   }).join('');
+  else rows = `<tr class="ch"><td></td><td class="n">${esc(X.lbl[0])}</td><td class="n">${esc(X.lbl[1])}</td></tr>` + R.map((x, i) => {
+    if (x.k === 'h') return `<tr class="h1"><td colspan="3">${esc(x.nama)}</td></tr>`;
+    const cl = x.k === 'y' ? '' : x.k === 's1' ? 'bt' : x.k === 'gi' ? 'n2' : 'bt';
+    const tr = x.k === 'y' ? '' : x.k === 's1' ? 's1' : x.k === 'gi' ? 'gi' : 'st';
+    return `<tr class="${tr}"><td class="${x.k === 'y' || x.k === 's1' ? 'i2' : x.k === 'st' ? 'i1' : ''}">${esc(x.nama)}</td>${x.v.map(v => `<td class="n ${cl}">${F(v)}</td>`).join('')}</tr>${x.k === 'st' || x.k === 'gi' ? '<tr class="sp"><td colspan="3"></td></tr>' : ''}`;
+  }).join('');
+  const gv = grand ? vs(grand.v, grand.v2) : null;
+  const grandRow = grand ? (cmpr ? `<tr class="gt"><td>${esc(nm(grand, grand.v))}</td>${gv.map(v => `<td class="n n2">${F(v)}</td>`).join('')}</tr>` : `<tr class="gt"><td>${esc(nm(grand, grand.v))}</td><td class="n"></td><td class="n n2">${F(grand.v)}</td></tr>`) : '';
+  const SL = X.SL || [];
+  const slv = f => SL.filter(Boolean).map(f);
+  const slRow = (nama, f, cls) => cmpr ? `<tr class="${cls || ''}"><td class="${cls ? '' : 'i2'}">${esc(nama)}</td>${slv(f).map(v => `<td class="n${cls ? ' n2' : ''}">${F(v)}</td>`).join('')}</tr>` : `<tr class="${cls || ''}"><td class="${cls ? '' : 'i2'}">${esc(nama)}</td><td class="n">${cls ? '' : F(f(SL[0]))}</td><td class="n${cls ? ' n2' : ''}">${cls ? F(f(SL[0])) : ''}</td></tr>`;
+  const saldo = SL[0] ? `<table class="sd sl"><tr><td class="sx"><table>${cmpr ? '<colgroup><col><col class="w"><col class="w"></colgroup>' : ''}<tr class="h1 f"><td colspan="3">SALDO LABA (RUGI)</td></tr>
+    ${slRow('Saldo laba (rugi) ditahan awal periode', s => s.awal)}${slRow('Laba (rugi) bersih periode berjalan', s => s.laba)}${slRow('Saldo laba (rugi) akhir — sesuai Neraca', s => s.awal + s.laba, 'gt')}</table></td></tr></table>` : '';
   const cat = resmiFoot();
   const per = from.slice(0, 4) === to.slice(0, 4) && from.slice(5) === '01-01' && to.slice(5) === '12-31' ? 'Untuk Tahun yang Berakhir pada ' + tglID(to) : 'Untuk Periode ' + tglID(from) + ' s.d. ' + tglID(to);
-  const html = `${NR_CSS}<div class="nr lr${arr.length > 40 ? ' cp' : ''}">
+  const html = `${NR_CSS}<div class="nr lr${cmpr ? ' cmp' : ''}${R.length > 40 ? ' cp' : ''}">
   ${resmiKop()}
   <div class="jdl"><b>LAPORAN LABA RUGI</b><span>${esc(per)}</span><i>(Dinyatakan dalam Rupiah)</i></div>
-  <table class="sd"><tr><td class="sx"><table>${rows}${grand ? `<tr class="gt"><td>${esc(nm(grand))}</td><td class="n"></td><td class="n n2">${fmtAk(grand.v)}</td></tr>` : ''}</table></td></tr></table>
+  <table class="sd"><tr><td class="sx"><table>${cmpr ? '<colgroup><col><col class="w"><col class="w"></colgroup>' : ''}${rows}${grandRow}</table></td></tr></table>
+  ${saldo}
   ${resmiTtd(cat)}
 </div>`;
   return { html, file: 'Laba Rugi ' + (P().nama || '') + ' ' + from + ' sd ' + to, foot: cat };
+}
+
+/* ===== Perhitungan HPP: ringkasan periodik + per barang + harga pokok produksi ===== */
+function hppReport(f) {
+  const to = f.to || today(), from = f.from || to.slice(0, 4) + '-01-01', Rl = ledger(), H = hppCalc(from, to);
+  const cmp = (a, b) => String(a).localeCompare(String(b), 'id', { numeric: true });
+  // per akun persediaan
+  const acc = [...H.inv].sort(cmp).map(k => { let a = 0, z = 0; for (const j of Rl.jr) { if (j.gl !== k || j.tgl > to) continue; z += j.d - j.k; if (j.tgl < from) a += j.d - j.k; } return { k, nama: coaNama(k), a, z }; }).filter(x => Math.abs(x.a) >= 0.5 || Math.abs(x.z) >= 0.5);
+  // per barang
+  const m = new Map(), I = k => m.get(k) || m.set(k, { qa: 0, va: 0, qi: 0, vi: 0, qs: 0, vs: 0, qo: 0, vo: 0, jual: 0 }).get(k);
+  for (const v of Rl.cv) {
+    if (v.tgl > to) continue; const a = I(v.item);
+    if (v.tgl < from) { a.qa += v.q; a.va += v.v; continue; }
+    if (v.q >= 0) { a.qi += v.q; a.vi += v.v; } else if (v.kind === 'si') { a.qs -= v.q; a.vs -= v.v; } else { a.qo -= v.q; a.vo -= v.v; }
+  }
+  for (const d of Rl.docs) if (d.kind === 'si' && inRange(d.data.tgl, { from, to })) (d.data.lines || []).forEach((l, i) => { I(l.item).jual += lineDpp(d, i); });
+  const items = [...m].map(([k, a]) => { const it = (D.byKode('item', k) || { data: {} }).data; return { k, nama: it.nama || k, sat: D.nama('sat', it.sat) || it.sat || '', ...a, qz: a.qa + a.qi - a.qs - a.qo, vz: a.va + a.vi - a.vs - a.vo }; })
+    .filter(x => x.qa || x.qi || x.qs || x.qo).sort((a, b) => cmp(a.k, b.k));
+  // harga pokok produksi
+  const prod = Rl.docs.filter(d => d.kind === 'pc' && inRange(d.data.tgl, { from, to })).map(d => { const bahan = sum(d.data.lines || [], l => (Rl.cost.get(l.pu) || [])[l.li]); return { no: d.data.nofaktur, tgl: d.data.tgl, item: d.data.item, qty: num(d.data.qty), bahan, biaya: num(d.data.biaya) }; });
+  const warn = Rl.warn.filter(w => { const t = (w.match(/pada (\d{4}-\d{2}-\d{2})/) || [])[1]; return !t || inRange(t, { from, to }); });
+  // laporan interaktif / excel: per barang
+  const head = [['Kode'], ['Nama Barang'], ['Satuan'], ['Qty Awal', 1], ['Nilai Awal', 1], ['Qty Masuk', 1], ['Nilai Masuk', 1], ['Biaya/Unit Masuk', 1], ['Qty Terjual', 1], ['HPP/Unit', 1], ['Total HPP', 1], ['Penjualan (DPP)', 1], ['Laba Kotor', 1], ['Margin %', 1], ['Qty Akhir', 1], ['Nilai Akhir', 1]];
+  const rows = items.map(x => ({ c: [x.k, x.nama, x.sat, x.qa, x.va, x.qi, x.vi, x.qi ? x.vi / x.qi : 0, x.qs, x.qs ? x.vs / x.qs : 0, x.vs, x.jual, x.jual - x.vs, x.jual ? (x.jual - x.vs) / x.jual * 100 : 0, x.qz, x.vz] }));
+  rows.push(totalRow(rows, [4, 6, 10, 11, 12, 15], head.length));
+  const r = { title: 'Perhitungan HPP', sub: rangeTxt({ from, to }), head, rows, landscape: 1 };
+  // kertas resmi
+  const F = fmtAk, q = v => Math.abs(v) < 0.0001 ? '-' : fmt(v);
+  const ln = (nama, v, cls, ind = 'i2') => `<tr class="${cls || ''}"><td class="${ind}">${esc(nama)}</td><td class="n${cls === 's1' ? ' bt' : ''}">${cls === 'gi' ? '' : F(v)}</td><td class="n${cls === 'gi' ? ' n2' : ''}">${cls === 'gi' ? F(v) : ''}</td></tr>`;
+  const opt = (nama, v) => Math.abs(v) >= 0.5 ? ln(nama, v) : '';
+  const ring = `<table>
+    <tr class="h1 f"><td colspan="3">A. PERHITUNGAN HARGA POKOK PENJUALAN</td></tr>
+    <tr class="h2"><td colspan="3" class="i1">Persediaan awal</td></tr>${acc.map(x => ln(x.nama, x.a)).join('') || ln('Persediaan awal', 0)}
+    ${ln('Jumlah persediaan awal', H.awal, 's1')}
+    ${ln('Pembelian bersih (DPP setelah diskon, tanpa PPN)', H.beli)}${opt('Biaya produksi (upah linting, pita cukai, overhead)', H.prod)}${opt('Penyesuaian / selisih stok opname', H.adj)}${opt('Mutasi persediaan lain-lain', H.lain)}
+    ${ln('Barang tersedia untuk dijual', H.tersedia, 's1')}
+    <tr class="h2"><td colspan="3" class="i1">Dikurangi: persediaan akhir</td></tr>${acc.map(x => ln(x.nama, -x.z)).join('')}
+    ${ln('HARGA POKOK PENJUALAN', H.barang, 'gi', '')}</table>`;
+  const pb = `<table class="gr"><tr><th>Kode</th><th>Nama Barang</th><th>Sat</th><th>Qty Awal</th><th>Masuk</th><th>Biaya/Unit Masuk</th><th>Terjual</th><th>HPP/Unit</th><th>Total HPP</th><th>Penjualan (DPP)</th><th>Laba Kotor</th><th>Margin</th><th>Qty Akhir</th><th>Nilai Akhir</th></tr>
+    ${items.map(x => `<tr><td>${esc(x.k)}</td><td>${esc(x.nama)}</td><td>${esc(x.sat)}</td><td class="n">${q(x.qa)}</td><td class="n">${q(x.qi)}</td><td class="n">${x.qi ? F(x.vi / x.qi) : '-'}</td><td class="n">${q(x.qs)}</td><td class="n">${x.qs ? F(x.vs / x.qs) : '-'}</td><td class="n">${F(x.vs)}</td><td class="n">${F(x.jual)}</td><td class="n">${F(x.jual - x.vs)}</td><td class="n">${x.jual ? fmt((x.jual - x.vs) / x.jual * 100, 1) + '%' : '-'}</td><td class="n">${q(x.qz)}</td><td class="n">${F(x.vz)}</td></tr>`).join('')}
+    <tr class="tt"><td colspan="8">JUMLAH</td><td class="n">${F(sum(items, x => x.vs))}</td><td class="n">${F(sum(items, x => x.jual))}</td><td class="n">${F(sum(items, x => x.jual - x.vs))}</td><td class="n">${sum(items, x => x.jual) ? fmt(sum(items, x => x.jual - x.vs) / sum(items, x => x.jual) * 100, 1) + '%' : '-'}</td><td></td><td class="n">${F(sum(items, x => x.vz))}</td></tr></table>`;
+  const pp = prod.length ? `<div class="sb">C. HARGA POKOK PRODUKSI (per hasil produksi)</div><table class="gr"><tr><th>No Bukti</th><th>Tanggal</th><th>Hasil Produksi</th><th>Qty</th><th>Bahan Baku</th><th>Biaya Produksi</th><th>Total</th><th>HPP / Unit</th></tr>
+    ${prod.map(x => `<tr><td>${esc(x.no)}</td><td>${esc(x.tgl)}</td><td>${esc(D.nama('item', x.item) || x.item)}</td><td class="n">${q(x.qty)}</td><td class="n">${F(x.bahan)}</td><td class="n">${F(x.biaya)}</td><td class="n">${F(x.bahan + x.biaya)}</td><td class="n">${x.qty ? F((x.bahan + x.biaya) / x.qty) : '-'}</td></tr>`).join('')}
+    <tr class="tt"><td colspan="3">JUMLAH</td><td class="n">${q(sum(prod, x => x.qty))}</td><td class="n">${F(sum(prod, x => x.bahan))}</td><td class="n">${F(sum(prod, x => x.biaya))}</td><td class="n">${F(sum(prod, x => x.bahan + x.biaya))}</td><td></td></tr></table>` : '';
+  const cek = Math.abs(H.barang - sum(items, x => x.vs)) < 1 ? '' : `<div class="warn">Selisih HPP ringkasan vs per barang: Rp ${fmt(H.barang - sum(items, x => x.vs))}</div>`;
+  const cat = resmiFoot();
+  r.html = `${NR_CSS}<style>.nr .sb{font-weight:bold;margin:14px 0 4px}.nr table.gr{border-collapse:collapse;width:100%;font-size:8.6pt}.nr table.gr th{border:1px solid #000;background:#eee;padding:3px 4px;font-weight:bold;text-align:center}.nr table.gr td{border:1px solid #777;padding:2px 4px;vertical-align:top}.nr table.gr tr.tt td{font-weight:bold;border-top:1.5px solid #000}.nr table.gr td.n{width:auto}.nr .w50{width:60%}.nr .ket{font-size:8.5pt;margin-top:6px;color:#333}</style>
+  <div class="nr lr">${resmiKop()}
+  <div class="jdl"><b>PERHITUNGAN HARGA POKOK PENJUALAN</b><span>Untuk Periode ${esc(tglID(from))} s.d. ${esc(tglID(to))}</span><i>(Dinyatakan dalam Rupiah)</i></div>
+  <table class="sd w50"><tr><td class="sx">${ring}</td></tr></table>
+  <div class="sb">B. RINCIAN HPP PER BARANG (metode rata-rata bergerak)</div>${pb}${pp}${cek}
+  <div class="ket">Penjualan dan pembelian dicatat sebesar DPP (tanpa PPN). Margin = laba kotor ÷ penjualan DPP.${warn.length ? '<br>Catatan stok: ' + warn.map(esc).join('; ') : ''}</div>
+  ${resmiTtd(cat)}</div>`;
+  r.file = 'Perhitungan HPP ' + (P().nama || '') + ' ' + from + ' sd ' + to; r.foot = cat;
+  return r;
 }

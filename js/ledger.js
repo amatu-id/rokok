@@ -45,13 +45,24 @@ function ledger() {
   for (const d of S.docs.values()) if (!d.del && TRX[d.kind] && isVal(d)) docs.push(d);
   const ord = { pi: 1, adj: 2, gr: 3, pu: 4, pc: 5, ks: 6, kt: 6, kr: 6, si: 7, fa: 8, bd: 8, bkm: 9, bkk: 9, mj: 9, dep: 10, dis: 11 };
   docs.sort((a, b) => (a.data.tgl || '').localeCompare(b.data.tgl || '') || (ord[a.kind] || 9) - (ord[b.kind] || 9) || (a.data.nofaktur || '').localeCompare(b.data.nofaktur || ''));
-  const R = { docs, cost: new Map(), mv: [], cv: [], jr: [], errs: [], avg: new Map(), ar: new Map(), ap: new Map(), kasbon: new Map(), titip: new Map(), fa: new Map(), pcUsed: new Set(), grUsed: new Map() };
+  const R = { docs, cost: new Map(), mv: [], cv: [], jr: [], errs: [], warn: [], avg: new Map(), ar: new Map(), ap: new Map(), kasbon: new Map(), titip: new Map(), fa: new Map(), pcUsed: new Set(), grUsed: new Map() };
   const cl = new Map(); // costing per item {q, v}
   const C = k => cl.get(k) || cl.set(k, { q: 0, v: 0, last: 0 }).get(k);
-  const avgOf = k => { const c = C(k); return c.q > 0.0001 ? c.v / c.q : c.last || num((D.byKode('item', k) || { data: {} }).data.hrg_jual) * 0; };
+  /* harga pokok cadangan bila stok belum ada saat barang keluar (mis. dijual tgl 9, dibeli tgl 10):
+     pakai harga beli bersih (DPP/qty) pembelian pertama item itu, lalu harga pokok standar master */
+  const firstCost = new Map();
+  for (const d of docs) {
+    if (d.kind === 'pi') (d.data.lines || []).forEach((l, i) => { if (!firstCost.has(l.item) && num(l.qty) > 0) firstCost.set(l.item, lineDpp(d, i) / num(l.qty)); });
+    if (d.kind === 'adj') (d.data.lines || []).forEach(l => { if (!firstCost.has(l.item) && num(l.qty) > 0 && num(l.hrg) > 0) firstCost.set(l.item, num(l.hrg)); });
+  }
+  const avgOf = k => { const c = C(k); return c.q > 0.0001 ? c.v / c.q : c.last || firstCost.get(k) || num((D.byKode('item', k) || { data: {} }).data.hrg_pokok); };
   let curD = null;
-  const cin = (k, q, v) => { R.cv.push({ tgl: curD.data.tgl, no: curD.data.nofaktur, kind: curD.kind, item: k, q: num(q), v: num(v) }); const c = C(k); c.q += num(q); c.v += num(v); if (c.q > 0.0001) c.last = c.v / c.q; };
-  const cout = (k, q) => { const c = C(k); const a = avgOf(k); const v = r2(a * num(q)); c.q -= num(q); c.v -= v; R.cv.push({ tgl: curD.data.tgl, no: curD.data.nofaktur, kind: curD.kind, item: k, q: -num(q), v: -v }); if (Math.abs(c.q) < 0.0001) { c.v = 0; c.q = 0; } c.last = a; return v; };
+  const cin = (k, q, v) => { R.cv.push({ tgl: curD.data.tgl, no: curD.data.nofaktur, kind: curD.kind, item: k, q: num(q), v: num(v) }); const c = C(k); c.q += num(q); c.v += num(v); if (c.q > 0.0001) c.last = c.v / c.q; else if (Math.abs(c.q) < 0.0001) { c.q = 0; c.v = 0; } };
+  const cout = (k, q) => {
+    const c = C(k); const a = avgOf(k); const v = r2(a * num(q));
+    if (c.q < num(q) - 0.0001) R.warn.push(curD.data.nofaktur + ': stok ' + k + ' ' + fmt(Math.max(0, c.q)) + ' < ' + fmt(q) + ' pada ' + curD.data.tgl + ', HPP memakai ' + fmt(a) + '/unit');
+    c.q -= num(q); c.v -= v; R.cv.push({ tgl: curD.data.tgl, no: curD.data.nofaktur, kind: curD.kind, item: k, q: -num(q), v: -v }); if (Math.abs(c.q) < 0.0001) { c.v = 0; c.q = 0; } c.last = a; return v;
+  };
   const mv = (d, lok, item, qty, ket) => { if (lok && item && num(qty)) R.mv.push({ tgl: d.data.tgl, no: d.data.nofaktur, kind: d.kind, id: d.id, lok, item, qty: num(qty), ket }); };
   const J = (d, glk, dk, amt, ket, ref) => { amt = r2(amt); if (!amt) return; if (amt < 0) { dk = dk === 'D' ? 'K' : 'D'; amt = -amt; } R.jr.push({ tgl: d.data.tgl, no: d.data.nofaktur, kind: d.kind, id: d.id, gl: glk, d: dk === 'D' ? amt : 0, k: dk === 'K' ? amt : 0, ket: ket || d.data.ket || '', ref: ref || '' }); };
 

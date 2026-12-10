@@ -19,6 +19,8 @@ const fmtD = s => s || '';
 const U = s => String(s ?? '').toUpperCase();
 const sum = (a, f) => a.reduce((t, x) => t + num(f ? f(x) : x), 0);
 const ym = d => String(d || '').slice(0, 7);
+/* geser tanggal YYYY-MM-DD n hari (UTC murni, aman dari zona waktu) */
+const addDays = (d, n) => { const [y, m, dd] = String(d || '').slice(0, 10).split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd + num(n))).toISOString().slice(0, 10); };
 
 function terbilang(n) {
   n = Math.floor(Math.abs(num(n)));
