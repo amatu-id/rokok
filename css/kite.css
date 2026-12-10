@@ -197,6 +197,7 @@ table.grid td.kosong { color: var(--mu); text-align: center; padding: 18px; }
 /* laporan */
 .rep-bar { margin-bottom: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .rep-wrap { max-height: 72vh; overflow: auto; background: var(--sf); padding: 16px; border: 1px solid var(--bd2); border-radius: 10px; }
+.rep-wrap.rep-paper { background: #fff; color: #000; padding: 22px 26px; }
 .rep-h { text-align: center; margin-bottom: 12px; color: var(--mu); }
 .rep-t { font-size: 1.3em; font-weight: 800; color: var(--tx); }
 table.rep tr.grp td { background: var(--ks); font-weight: 700; }

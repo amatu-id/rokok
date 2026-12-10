@@ -143,14 +143,17 @@ function cariPopup(title, rows, cols, onPick, opt = {}) {
   return w;
 }
 /* jendela cetak */
-function printHTML(title, body) {
+function printHTML(title, body, opt = {}) {
   const w = window.open('', '_blank');
   if (!w) { kAlert('popup cetak diblokir browser'); return; }
-  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
-  body{font:12px Verdana,Arial,sans-serif;margin:18px;color:#000}h2{margin:0 0 4px;font-size:16px}h3{margin:0 0 10px;font-size:13px;font-weight:normal}
+  const base = opt.bare ? `body{margin:0;background:#e9e9e9}.pg{background:#fff;max-width:${opt.landscape ? '277mm' : '190mm'};margin:56px auto 24px;padding:12mm;box-shadow:0 2px 12px rgba(0,0,0,.25)}
+  .tb{position:fixed;top:0;left:0;right:0;background:#333;color:#fff;padding:8px 14px;font:13px Arial,sans-serif;display:flex;gap:10px;align-items:center;z-index:9}.tb button{font:bold 13px Arial;padding:6px 14px;border:0;border-radius:4px;background:#fff;cursor:pointer}
+  @page{size:A4 ${opt.landscape ? 'landscape' : 'portrait'};margin:12mm 12mm 14mm${opt.foot ? `;@bottom-left{content:${JSON.stringify(opt.foot[0])};font:7.5pt Times,serif;color:#444}@bottom-center{content:${JSON.stringify(opt.foot[1])};font:7.5pt Times,serif;color:#444}@bottom-right{content:"Halaman " counter(page) " dari " counter(pages);font:7.5pt Times,serif;color:#444}` : ''}}@media print{body{background:#fff}.tb{display:none}.pg{margin:0;padding:0;box-shadow:none;max-width:none}}`
+    : `body{font:12px Verdana,Arial,sans-serif;margin:18px;color:#000}h2{margin:0 0 4px;font-size:16px}h3{margin:0 0 10px;font-size:13px;font-weight:normal}
   table{border-collapse:collapse;width:100%}th,td{border:1px solid #888;padding:3px 5px;vertical-align:top}th{background:#ddd}.r{text-align:right}.nb td{border:0;padding:1px 4px}
-  .kw{border:2px solid #000;padding:14px}.tb{font-style:italic}@media print{button{display:none}}</style></head><body>
-  <button onclick="print()">cetak</button>${body}</body></html>`);
+  .kw{border:2px solid #000;padding:14px}.tb{font-style:italic}@media print{button{display:none}}`;
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${base}</style></head><body>
+  ${opt.bare ? `<div class="tb"><button onclick="print()">Cetak / Simpan PDF</button><span>Pilih tujuan "Simpan sebagai PDF", kertas A4 ${opt.landscape ? 'lanskap' : 'potret'}, matikan "Header dan footer".</span></div><div class="pg">${body}</div>` : `<button onclick="print()">cetak</button>${body}`}</body></html>`);
   w.document.close();
 }
 /* ekspor excel (tabel HTML → .xls) */

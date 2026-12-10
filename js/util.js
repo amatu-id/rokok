@@ -7,6 +7,7 @@ const UTIL = {
   /* ---- Parameter ---- */
   param(el) {
     const fields = [{ n: 'nama', l: 'Nama Perusahaan', w: 420, req: 1 }, { n: 'alamat', l: 'Alamat', w: 560 }, { n: 'kota', l: 'Kota', w: 210 }, { n: 'telp', l: 'Telp', w: 210 }, { n: 'npwp', l: 'NPWP', t: 'all', w: 210 }, { n: 'ppn', l: 'Tarif PPN (%)', t: 'num', w: 70 },
+      { n: 'ttd1_nama', l: 'Laporan dibuat oleh', t: 'all', w: 210, gap: 1, inl: 'jabatan', n2: 'ttd1_jab' }, { n: 'ttd2_nama', l: 'Laporan diperiksa oleh', t: 'all', w: 210, inl: 'jabatan', n2: 'ttd2_jab' }, { n: 'ttd3_nama', l: 'Laporan disetujui oleh', t: 'all', w: 210, inl: 'jabatan', n2: 'ttd3_jab', hint: 'nama & jabatan penanda tangan Neraca' },
       ...Object.keys(GL_DEF).map((k, i) => ({ n: k, l: GL_LABEL[k], t: 'lk', lk: 'coa', w: 90, w2: 280, gap: i === 0 })), { n: '_ref', l: 'Kode Daftar Akun', t: 'all', w: 140, gap: 1, hint: 'kode yang dipakai orang lain untuk membuat akun di halaman login (hanya ROOT)' }];
     let edit = false;
     el.innerHTML = `<div class="kform"><div class="error" hidden></div><table class="ftab">${fieldRows(fields, P())}</table></div>${footHTML(['reload', 'help', 'simpan', 'batal', 'ubah'])}`;
