@@ -6,19 +6,21 @@ const MAXTAB = 7;
 let TABS = [], TAB_ON = null;
 
 function applyBrand() { const n = APPNAME(); lsSet('brand', n); document.title = n + ' ' + (S.user ? S.user.login + '@' : '') + 'amatu-id/rokok'; const h = $('#sb-name'); if (h) h.textContent = n; }
-function setTheme(t) { document.body.classList.toggle('th-default', t === 'default'); lsSet('theme', t); }
+const TEMA = ['merah', 'biru', 'hijau'];
+const getTheme = () => { const t = lsGet('tema', 'merah'); return TEMA.includes(t) ? t : 'merah'; };
+function setTheme(t) { if (!TEMA.includes(t)) t = 'merah'; TEMA.forEach(x => document.body.classList.toggle('th-' + x, x === t && x !== 'merah')); lsSet('tema', t); }
 
 /* ---------- login ---------- */
 function loginView() {
   document.body.className = 'login';
-  setTheme(lsGet('theme', 'kite3'));
+  setTheme(getTheme());
   $('#app').innerHTML = `<div class="login-box"><fieldset><div class="lg-mark">${esc(APPNAME().charAt(0) || 'R')}</div><h3>${esc(APPNAME())}</h3><p class="lg-sub">Masuk untuk melanjutkan</p>
     <form id="loginForm" autocomplete="on"><label class="fld"><span>Login</span><input type="text" id="login" autocomplete="username" title="masukkan username untuk login (case sensitif)"></label>
     <label class="fld"><span>Password</span><input type="password" id="passwd" autocomplete="current-password" title="masukkan password (case sensitif)"></label>
-    <label class="fld"><span>Tema</span><select id="theme"><option value="kite3">Biru</option><option value="default">Hijau</option></select></label>
+    <label class="fld"><span>Tema</span><select id="theme"><option value="merah">Merah</option><option value="biru">Biru</option><option value="hijau">Hijau</option></select></label>
     <div class="reg" hidden><label class="fld"><span>Nama</span><input type="text" id="rnama" class="up"></label><label class="fld"><span>Kode daftar</span><input type="text" id="rref" autocomplete="off"></label><p class="hint">Akun pertama otomatis level ROOT. Kode daftar awal: tanyakan admin.</p></div>
     <p class="msg"></p></form></fieldset><div class="kfoot"><a href="#" class="tg-reg">buat akun</a> <input type="button" class="kbtn" id="submit_login" value="login"></div><p class="lg-foot">amatu-id.github.io/rokok &middot; &copy; 2026</p></div>`;
-  $('#theme').value = lsGet('theme', 'kite3');
+  $('#theme').value = getTheme();
   $('#theme').onchange = e => setTheme(e.target.value);
   let reg = false;
   $('.tg-reg').onclick = e => { e.preventDefault(); reg = !reg; $('.reg').hidden = !reg; $('#submit_login').value = reg ? 'daftar' : 'login'; e.target.textContent = reg ? 'sudah punya akun' : 'buat akun'; };
@@ -45,7 +47,7 @@ function canMenu(k) {
   const lv = D.byKode('level', S.user.level); return !!(lv && (lv.data.menus || []).includes(k));
 }
 function shell() {
-  document.body.className = ''; setTheme(lsGet('theme', 'kite3')); document.body.style.opacity = 1;
+  document.body.className = ''; setTheme(getTheme()); document.body.style.opacity = 1;
   $('#app').innerHTML = `<div id="sidebar"><fieldset><legend>Amatu</legend><h3 id="sb-name"></h3><div class="who"></div><hr><div id="sb-menu"></div></fieldset><div class="kfoot sbfoot"><input type="button" class="kbtn" id="btn_logout" value="logout"> <input type="button" class="kbtn" id="btn_hide" value="&lt;"></div></div>
     <div id="main"><div id="tabs"><ul id="menutab"></ul><div id="panes"></div></div></div><input type="button" class="kbtn" id="btn_hide2" value="&gt;" hidden>`;
   drawSidebar(); applyBrand();
